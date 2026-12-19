@@ -368,6 +368,8 @@ bool function registerNewPilotLoadoutFromClient(entity player, array<string> arg
         frameworkPlayerLoadouts.playerPilotLoadoutOverrides[player] <- {}
     }
     frameworkPlayerLoadouts.playerPilotLoadoutOverrides[player][index] <- loadout
+    if( !IsLobby() && index == GetPersistentSpawnLoadoutIndex( player, "pilot" ) )
+        SetPlayerLoadoutDirty( player )
     return true
 }
 void function ApplyPilotLoadoutOverrides(entity player, int index, PilotLoadoutDef loadout)

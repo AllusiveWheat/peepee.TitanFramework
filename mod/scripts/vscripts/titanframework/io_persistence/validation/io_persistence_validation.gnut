@@ -1,4 +1,16 @@
 globalize_all_functions
+
+struct
+{
+	table<string, bool> pilotSecondaryItems
+} pilotValidation
+
+// Lets a mod (e.g. Legend) allow PILOT_PRIMARY weapons in the secondary slot
+void function RegisterPilotSecondaryItem( string ref )
+{
+	pilotValidation.pilotSecondaryItems[ ref ] <- true
+}
+
 bool function ValidPersistentPassiveForLoadout(string name, string property, TitanLoadoutDef validatedLoadout)
 {
     string titanClass = validatedLoadout.titanClass
@@ -212,6 +224,8 @@ bool function ValidPilotLoadoutValue(string name, string property, string parent
 	if(!ItemDefined(name))
 		return false
 	int itemType = GetItemType(name)
+	if( property == "secondary" && name in pilotValidation.pilotSecondaryItems )
+		return itemType == eItemTypes.PILOT_PRIMARY
 	return itemType == GetItemTypeFromPilotLoadoutProperty(property)
 }
 bool function ValidPilotLoadoutAttachment(string item, string property, string parentRef)

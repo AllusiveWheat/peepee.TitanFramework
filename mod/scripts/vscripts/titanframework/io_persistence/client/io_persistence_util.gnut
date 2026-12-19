@@ -430,6 +430,16 @@ bool function UpdateFrameworkPilotWeaponOverrides( int index, string property )
 	return changed
 }
 
+#if CLIENT
+void function RefreshClientPilotLoadout( int index )
+{
+    // The menu preview reads the client VM cache, which the UI VM never writes to; rebuild it from persistence plus the current overrides
+    entity player = GetLocalClientPlayer()
+    PopulatePilotLoadoutFromPersistentData( player, shGlobal.cachedPilotLoadouts[index], index )
+    UpdatePilotModel( player, index )
+}
+#endif
+
 void function setFrameworkPilotOverride(int index, string property, string value, bool callback = false)
 {
     if(index < 0 || index >= NUM_PERSISTENT_PILOT_LOADOUTS)
@@ -454,6 +464,7 @@ void function setFrameworkPilotOverride(int index, string property, string value
         NSSaveJSONFile("P_LOADOUT_" + index + ".json", saveTable)
     }
     #if CLIENT
+    RefreshClientPilotLoadout( index )
     DescribeNewPilotLoadoutToServer(clientframeworkPersistentPilotLoadouts.loadouts[index], index)//TODO: Should make a different function to change specific properties
     #endif
 }
@@ -485,6 +496,7 @@ void function removeFrameworkPilotOverride(int index, string property, bool call
         NSSaveJSONFile("P_LOADOUT_" + index + ".json", saveTable)
     }
     #if CLIENT
+    RefreshClientPilotLoadout( index )
     DescribeNewPilotLoadoutToServer(clientframeworkPersistentPilotLoadouts.loadouts[index], index)
     #endif
 }
@@ -787,7 +799,7 @@ void function InformFrameworkLoadouts()
 void function InitialClientsideTitanValidation()
 {
     #if CLIENT
-    WaitSignal( level, "CachedLoadoutsReady" )
+    WaitForClientCachedLoadouts()
     #endif
     #if UI
     float timeSearching = Time()
@@ -846,11 +858,29 @@ void function InitialClientsideTitanValidation()
     }//Initial simple validation function
 
 }
+#if CLIENT
+// CachedLoadoutsReady is signalled once and can fire before this thread starts, so poll the same condition instead of waiting on the signal
+void function WaitForClientCachedLoadouts()
+{
+    entity player = GetLocalClientPlayer()
+    while( player == null )
+    {
+        WaitFrame()
+        player = GetLocalClientPlayer()
+    }
+    while( player.GetPersistentVarAsInt( "initializedVersion" ) < PERSISTENCE_INIT_VERSION )
+        WaitFrame()
+    // the cache is built in the frame the signal fires, give that thread time to finish
+    WaitFrame()
+    WaitFrame()
+}
+#endif
+
 void function ClientSideLoadoutSetup()
 {
     
     #if CLIENT
-    WaitSignal( level, "CachedLoadoutsReady" )
+    WaitForClientCachedLoadouts()
     #endif //Note: Plugin implementation makes this redundant as it takes so long to load this is already triggered
     
     #if UI
@@ -1042,5 +1072,8 @@ void function DescribeNewPilotLoadoutToServer(frameworkPilotLoadoutOverrides loa
         resultstring += key + " " + value + " "
     }
     GetLocalClientPlayer().ClientCommand("FrameworkNewPilotLoadout " + resultstring)
+    // Server marks the active loadout dirty on receipt; this makes it hand the new loadout over now (grace period permitting)
+    if( index == GetPersistentSpawnLoadoutIndex( GetLocalClientPlayer(), "pilot" ) )
+        GetLocalClientPlayer().ClientCommand("LoadoutMenuClosed")
     print("FrameworkNewPilotLoadout " + resultstring)
 }
