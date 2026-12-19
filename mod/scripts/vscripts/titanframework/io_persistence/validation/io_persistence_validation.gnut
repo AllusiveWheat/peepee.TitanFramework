@@ -169,17 +169,45 @@ bool function IsValidSetFile(string name, string property, TitanLoadoutDef valid
 	}	
 	return false
 }
-bool function ValidPilotLoadoutValue(string name, string property) //This is strictly a none-ordered check, meaning we cant rely on other values for validation, attachments must be handled in ValidPilotLoadoutAttachment
+bool function ValidPilotLoadoutValue(string name, string property, string parentRef = "")
 {
 	if(!IsValidPilotLoadoutProperty(property))
 		return false
+	switch( property )
+	{
+		case "skinIndex":
+		case "primarySkinIndex":
+		case "secondarySkinIndex":
+		case "weapon3SkinIndex":
+		case "camoIndex":
+		case "primaryCamoIndex":
+		case "secondaryCamoIndex":
+		case "weapon3CamoIndex":
+			if( name == "" )
+				return false
+			for( int i = 0; i < name.len(); i++ )
+			{
+				if( name[i] < 48 || name[i] > 57 )
+					return false
+			}
+			int index = int(name)
+			if( property == "camoIndex" || property == "primaryCamoIndex" || property == "secondaryCamoIndex" || property == "weapon3CamoIndex" )
+				return index >= CAMO_INDEX_BASE && index < GetDatatableRowCount( GetDataTable( $"datatable/camo_skins.rpak" ) )
+			if( index == SKIN_INDEX_BASE )
+				return true
+			if( property == "skinIndex" )
+				return index == PILOT_SKIN_INDEX_CAMO
+			if( index == WEAPON_SKIN_INDEX_CAMO )
+				return true
+			return ItemDefined(parentRef) && GetSkinRefFromWeaponRefAndPersistenceValue( parentRef, index ) != INVALID_REF
+	}
 	if( IsSubItemType(GetItemTypeFromPilotLoadoutProperty(property)) )
 	{
-		if( name == "null" || name == "none" )
+		if( name == "" || name == "null" || name == "none" )
 			return true
 		if(!ItemDefined(name))
 			return false
-		return GetItemType(name) == GetItemTypeFromPilotLoadoutProperty(property) || GetItemType(name) == eItemTypes.SUB_PILOT_WEAPON_MOD
+		return GetItemType(name) == GetItemTypeFromPilotLoadoutProperty(property) || GetItemType(name) == eItemTypes.SUB_PILOT_WEAPON_MOD || GetItemType(name) == eItemTypes.SUB_PILOT_WEAPON_ATTACHMENT
 	}
 	if(!ItemDefined(name))
 		return false
@@ -192,87 +220,121 @@ bool function ValidPilotLoadoutAttachment(string item, string property, string p
 		return false
 	if( IsSubItemType(GetItemTypeFromPilotLoadoutProperty(property)) )
 	{ //Duplicate checks just in case
-		if( item == "null" || item == "none" )
+		if( item == "" || item == "null" || item == "none" )
 			return true
-		if(!ItemDefined(item))
+		if( !ItemDefined(parentRef) || !ItemDefined(item) )
 			return false
 		if( !HasSubitem( parentRef, item ) )
 			return false
-		return GetItemType(item) == GetItemTypeFromPilotLoadoutProperty(property) || GetItemType(item) == eItemTypes.SUB_PILOT_WEAPON_MOD
+		return GetSubitemType(parentRef, item) == GetItemTypeFromPilotLoadoutProperty(property)
 	}
 	return false //This should never happen, this should only be called on subitems
-	//i COULD combine the check for duplicate attachments in here, but i dont want to
 }
-array<string> modTypes = ["Mod1", "Mod2", "Mod3", "SkinIndex", "CamoIndex"]
 bool function ValidPilotWeaponAttchmentCombination( string parentRef, array<string> mods, string attachment = "" )
 {
 	if( !ItemDefined( parentRef ) )
 		return false
-	if( mods.contains("pro_screen") )
-		mods.remove(mods.find("pro_screen")) //Probably need extra stuff later but idk
-	if(mods.len() > 2)
-		return false //dont see how this is even possible unless maybe they used something where pro_screen should go
-	
-	foreach(string mod in mods)
+	int modCount = 0
+	foreach( int index, string mod in mods )
 	{
-		int count = 0// I dont think i need to check for none/null because i think that would be caught by the other checks
-		foreach( string mod2 in mods )
+		if( mod == "" || mod == "none" || mod == "null" )
+			continue
+		for( int previous = 0; previous < index; previous++ )
 		{
-			if( mod == mod2 )
-				count++
+			if( mods[previous] == mod )
+				return false
 		}
-		if( count > 1 )
-			return false //Duplicate mods
-			//There are better ways but like, i dont want to
-		
+		if( mod != "pro_screen" )
+			modCount++
 	}
-	if(attachment == "threat_scope")
-	{
-		if(mods.len() > 1)
-			return false //Only one attachment allowed
-	}
+	if( modCount > 2 )
+		return false
+	#if HAS_THREAT_SCOPE_SLOT_LOCK
+	if( attachment == "threat_scope" && modCount > 1 )
+		return false
+	#endif
 	return true
 }
-void function ValidatePilotTableForWeapons(frameworkPilotLoadoutOverrides loadout)
-{
-	array<string> mods
-    string attachment
-    foreach(string key, string value in loadout.loadout )
-    {
-        switch(key)
-        {
-            case "primary":
-            case "secondary":
-            case "weapon3":
-                foreach(string modType in modTypes)
-                {
-                    if( key + modType in loadout.loadout )
-                    {
-                        string weapon = value
-                        attachment = loadout.loadout[key + modType]
-                        if(  !ValidPilotLoadoutAttachment(attachment, key+modType, weapon ) )
-                            loadout.loadout[key+modType] <- "none"
-                        mods.append(attachment)
-                    }
-                    if(!ValidPilotWeaponAttchmentCombination(value, mods) )
-                    {
-                        loadout.loadout[key+modType] <- "none" // i could do this once at the end but this way is a bit more seamless
-                        mods.remove(mods.len()-1)
-                    }
-                }
-            case "primary":
-                if( !(key + "Attachment" in loadout.loadout) )
-                    continue
-                string weapon = value
-                attachment = loadout.loadout["primaryAttachment"]
-                if(  !ValidPilotLoadoutAttachment(attachment, "primaryAttachment", weapon ) )
-                    loadout.loadout["primaryAttachment"] <- "none"
-                if(!ValidPilotWeaponAttchmentCombination(value, mods, attachment) )
-                    loadout.loadout["primaryAttachment"] <- "none" 
-                
 
-        }
-    }//TODO: I need to add a function later down the line to handle vanilla guns with modded attachments
+// Normalize only selectable weapon children; cosmetics and other loadout fields are unrelated.
+void function NormalizePilotWeaponLoadout( PilotLoadoutDef loadout, string weaponProperty )
+{
+	string weapon = GetPilotLoadoutValue( loadout, weaponProperty )
+	string attachment
+	if( weaponProperty == "primary" )
+	{
+		attachment = loadout.primaryAttachment
+		if( attachment == "none" || attachment == "null" || !ValidPilotLoadoutAttachment( attachment, "primaryAttachment", weapon ) )
+			attachment = ""
+		loadout.primaryAttachment = attachment
+		#if HAS_THREAT_SCOPE_SLOT_LOCK
+		if( attachment == "threat_scope" )
+			loadout.primaryMod2 = ""
+		#endif
+	}
+
+	array<string> mods
+	foreach( string suffix in [ "Mod1", "Mod2", "Mod3" ] )
+	{
+		string property = weaponProperty + suffix
+		string mod = GetPilotLoadoutValue( loadout, property )
+		if( mod == "" || mod == "none" || mod == "null" || !ValidPilotLoadoutAttachment( mod, property, weapon ) )
+		{
+			SetPilotLoadoutValue( loadout, property, "" )
+			continue
+		}
+		mods.append( mod )
+		if( !ValidPilotWeaponAttchmentCombination( weapon, mods, attachment ) )
+		{
+			mods.remove( mods.len() - 1 )
+			SetPilotLoadoutValue( loadout, property, "" )
+		}
+	}
+}
+
+void function ValidatePilotTableForWeapons( frameworkPilotLoadoutOverrides overrides )
+{
+	foreach( string weaponProperty in [ "primary", "secondary", "weapon3" ] )
+	{
+		if( !(weaponProperty in overrides.loadout) )
+			continue
+		PilotLoadoutDef loadout
+		SetPilotLoadoutValue( loadout, weaponProperty, overrides.loadout[weaponProperty] )
+		array<string> properties = [ weaponProperty + "Mod1", weaponProperty + "Mod2", weaponProperty + "Mod3" ]
+		if( weaponProperty == "primary" )
+			properties.append( "primaryAttachment" )
+		foreach( string property in properties )
+		{
+			if( property in overrides.loadout )
+				SetPilotLoadoutValue( loadout, property, overrides.loadout[property] )
+		}
+		NormalizePilotWeaponLoadout( loadout, weaponProperty )
+		foreach( string property in properties )
+		{
+			if( property in overrides.loadout )
+				overrides.loadout[property] = GetPilotLoadoutValue( loadout, property )
+		}
+		ValidatePilotWeaponCosmeticOverrides( overrides, weaponProperty )
+	}
+}
+
+void function ValidatePilotWeaponCosmeticOverrides( frameworkPilotLoadoutOverrides overrides, string weaponProperty )
+{
+	string skinProperty = weaponProperty + "SkinIndex"
+	string camoProperty = weaponProperty + "CamoIndex"
+	if( !(skinProperty in overrides.loadout) || !(camoProperty in overrides.loadout) )
+		return
+	string parentRef = weaponProperty in overrides.loadout ? overrides.loadout[weaponProperty] : ""
+	if( !ValidPilotLoadoutValue( overrides.loadout[skinProperty], skinProperty, parentRef ) )
+		overrides.loadout[skinProperty] = string(SKIN_INDEX_BASE)
+	if( !ValidPilotLoadoutValue( overrides.loadout[camoProperty], camoProperty ) )
+		overrides.loadout[camoProperty] = string(CAMO_INDEX_BASE)
+	int skinIndex = int(overrides.loadout[skinProperty])
+	int camoIndex = int(overrides.loadout[camoProperty])
+	if( skinIndex == WEAPON_SKIN_INDEX_CAMO && camoIndex <= CAMO_INDEX_BASE )
+		overrides.loadout[skinProperty] = string(SKIN_INDEX_BASE)
+	if( skinIndex != WEAPON_SKIN_INDEX_CAMO )
+		overrides.loadout[camoProperty] = string(CAMO_INDEX_BASE)
 }
 bool function propertyDoesNotRequireValidation(string name, string property, TitanLoadoutDef validatedLoadout)
 {

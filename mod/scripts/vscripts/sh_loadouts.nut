@@ -208,6 +208,10 @@ void function PopulatePilotLoadoutFromPersistentData( entity player, PilotLoadou
 	loadout.weapon3SkinIndex	= GetValidatedPersistentLoadoutValueInt( player, "pilot", loadoutIndex, "weapon3SkinIndex" ) //Important: Skin index needs to be gotten after camoIndex for loadout validation purposes
 	#if CLIENT || UI
 	ApplyPilotLoadoutOverrides( player, loadoutIndex, loadout)
+	#else
+	NormalizePilotWeaponLoadout( loadout, "primary" )
+	NormalizePilotWeaponLoadout( loadout, "secondary" )
+	NormalizePilotWeaponLoadout( loadout, "weapon3" )
 	#endif
 	UpdateDerivedPilotLoadoutData( loadout )
 }
@@ -1797,45 +1801,19 @@ void function SetCachedPilotLoadoutValue( entity player, int loadoutIndex, strin
 		return
 	}
 
-	// Reset child properties when parent changes
-	ResolveInvalidLoadoutChildValues( player, "pilot", loadoutIndex, loadoutProperty, value )
+	PilotLoadoutDef loadout = shGlobal.cachedPilotLoadouts[ loadoutIndex ]
+	SetPilotLoadoutValue( loadout, loadoutProperty, value )
 
-	#if HAS_THREAT_SCOPE_SLOT_LOCK
-	if ( loadoutProperty.tolower() == "primaryattachment" && value == "threat_scope" )
-	{
-		SetPilotLoadoutValue( shGlobal.cachedPilotLoadouts[ loadoutIndex ], "primaryMod2", "" )
-	}
-	#endif
+	string weaponProperty = GetParentLoadoutProperty( "pilot", loadoutProperty )
+	if ( loadoutProperty == "primary" || loadoutProperty == "secondary" || loadoutProperty == "weapon3" )
+		weaponProperty = loadoutProperty
+	if ( weaponProperty != "" )
+		NormalizePilotWeaponLoadout( loadout, weaponProperty )
 
-	SetPilotLoadoutValue( shGlobal.cachedPilotLoadouts[ loadoutIndex ], loadoutProperty, value )
-	UpdateDerivedPilotLoadoutData( shGlobal.cachedPilotLoadouts[ loadoutIndex ] )
+	value = GetPilotLoadoutValue( loadout, loadoutProperty )
+	UpdateDerivedPilotLoadoutData( loadout )
 
-	bool parentModded
-	switch(loadoutProperty)
-	{
-		case "primaryMod1":
-		case "primaryMod2":
-		case "primaryMod3":
-		case "primarySkinIndex":
-		case "primaryCamoIndex":
-		case "primaryAttachment":
-			parentModded = IsItemModded(GetCachedPilotLoadout( loadoutIndex ).primary)
-			break
-		case "secondaryMod1":
-		case "secondaryMod2":
-		case "secondaryMod3":
-		case "secondarySkinIndex":
-		case "secondaryCamoIndex":
-		    parentModded = IsItemModded(GetCachedPilotLoadout( loadoutIndex ).secondary)
-			break
-		case "weapon3Mod1":
-		case "weapon3Mod2":
-		case "weapon3Mod3":
-		case "weapon3SkinIndex":
-		case "weapon3CamoIndex":
-		    parentModded = IsItemModded(GetCachedPilotLoadout( loadoutIndex ).weapon3)
-			break
-	}
+	bool parentModded = weaponProperty != "" && IsItemModded( GetPilotLoadoutValue( loadout, weaponProperty ) )
 	if(IsItemModded(value) || parentModded)
 	{
 		setFrameworkPilotOverride( loadoutIndex, loadoutProperty, value)
@@ -1849,6 +1827,21 @@ void function SetCachedPilotLoadoutValue( entity player, int loadoutIndex, strin
 		ClientCommand( "SetPersistentLoadoutValue pilot " + loadoutIndex + " " + loadoutProperty + " " + value )
 	#endif // UI
 	}
+	#if UI
+	// The server cannot recover retained children from a modded weapon's JSON override.
+	if ( loadoutProperty == weaponProperty && !parentModded )
+	{
+		foreach ( string childProperty in GetChildLoadoutProperties( "pilot", weaponProperty ) )
+		{
+			string child = GetPilotLoadoutValue( loadout, childProperty )
+			if ( IsItemModded( child ) )
+				continue
+			if ( child == "" )
+				child = "null"
+			ClientCommand( "SetPersistentLoadoutValue pilot " + loadoutIndex + " " + childProperty + " " + child )
+		}
+	}
+	#endif
 }
 
 
@@ -4364,6 +4357,11 @@ void function SwapSecondaryAndWeapon3LoadoutData( entity player, int loadoutInde
 	SetPilotLoadoutValue( shGlobal.cachedPilotLoadouts[ loadoutIndex ], "weapon3Mod3", loadout.secondaryMod3 )
 	SetPilotLoadoutValue( shGlobal.cachedPilotLoadouts[ loadoutIndex ], "weapon3SkinIndex", string( loadout.secondarySkinIndex ) )
 	SetPilotLoadoutValue( shGlobal.cachedPilotLoadouts[ loadoutIndex ], "weapon3CamoIndex", string( loadout.secondaryCamoIndex ) )
+	NormalizePilotWeaponLoadout( shGlobal.cachedPilotLoadouts[ loadoutIndex ], "secondary" )
+	NormalizePilotWeaponLoadout( shGlobal.cachedPilotLoadouts[ loadoutIndex ], "weapon3" )
+	UpdateDerivedPilotLoadoutData( shGlobal.cachedPilotLoadouts[ loadoutIndex ] )
+	setFrameworkPilotOverride( loadoutIndex, "secondary", shGlobal.cachedPilotLoadouts[ loadoutIndex ].secondary )
+	setFrameworkPilotOverride( loadoutIndex, "weapon3", shGlobal.cachedPilotLoadouts[ loadoutIndex ].weapon3 )
 
 	#if UI
 		ClientCommand( "SwapSecondaryAndWeapon3PersistentLoadoutData " + loadoutIndex )

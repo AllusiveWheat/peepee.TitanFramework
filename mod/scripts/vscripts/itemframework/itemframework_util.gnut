@@ -42,7 +42,10 @@ void function registerModdedModAttachment(string weaponName, moddedWeaponAttachm
     if(mod.baseGame)
     {
         ItemData existingData = GetItemData(mod.itemName)
-        CreateGenericSubItemData(mod.itemType, weaponName, mod.itemName, 0)
+        if( mod.icon != $"ui/temp" )
+            CreateGenericSubItemData(mod.itemType, weaponName, mod.itemName, 0, { image = mod.icon })
+        else
+            CreateGenericSubItemData(mod.itemType, weaponName, mod.itemName, 0)
         InitUnlock(mod.itemName, weaponName, eUnlockType.WEAPON_LEVEL, index + 1 )
     }
     else

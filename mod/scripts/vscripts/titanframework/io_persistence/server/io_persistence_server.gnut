@@ -337,11 +337,25 @@ bool function registerNewPilotLoadoutFromClient(entity player, array<string> arg
         return false
     }
     int index = args[1].tointeger()
+    if(index < 0 || index >= NUM_PERSISTENT_PILOT_LOADOUTS)
+        return false
+    table<string, string> values
+    for( int i = 2; i < args.len(); i += 2 )
+        values[args[i]] <- args[i+1]
     frameworkPilotLoadoutOverrides loadout
     for( int i = 2; i < args.len(); i+= 2 ) 
     {
         print("Checking " + args[i] + " " + args[i+1])
-        if( ValidPilotLoadoutValue(args[i+1], args[i]) )
+        string parentProperty = GetParentLoadoutProperty("pilot", args[i])
+        string parentRef
+        if(parentProperty != "")
+        {
+            if(parentProperty in values)
+                parentRef = values[parentProperty]
+            else
+                parentRef = GetPersistentLoadoutValue(player, "pilot", index, parentProperty)
+        }
+        if( ValidPilotLoadoutValue(args[i+1], args[i], parentRef) )
         {
             print("Valid")
             loadout.loadout[args[i]] <- args[i+1]
@@ -371,5 +385,8 @@ void function ApplyPilotLoadoutOverrides(entity player, int index, PilotLoadoutD
                 value = ""
             SetPilotLoadoutValue( loadout, key, value )
         }
+        NormalizePilotWeaponLoadout( loadout, "primary" )
+        NormalizePilotWeaponLoadout( loadout, "secondary" )
+        NormalizePilotWeaponLoadout( loadout, "weapon3" )
     }
 }

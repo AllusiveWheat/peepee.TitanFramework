@@ -10482,6 +10482,8 @@ ItemDisplayData function GetItemDisplayData( string itemRef, string parentRef = 
 	displayData.desc = itemData.desc
 	displayData.longdesc = itemData.longdesc
 	displayData.image = itemData.image
+	if ( "image" in displayData.i )
+		displayData.image = expect asset( displayData.i.image )
 	displayData.hidden = itemData.hidden
 	displayData.ref = itemRef
 	displayData.parentRef = parentRef

@@ -57,11 +57,6 @@ void function popupIfNeededThread()
         WelcomeToFramework()
         notify = 0
     }
-    else if(notify == 2)
-    {
-        WelcomeBackToFramework()
-        notify = 0
-    }
     else if(notify == 3)
     {
         FrameworkHasBeenDowngraded()
@@ -205,18 +200,6 @@ void function WelcomeToFramework()
 
     OpenDialog( dialogData )
 }
-void function WelcomeBackToFramework()
-{
-    DialogData dialogData
-    dialogData.header = Localize("#WELCOME_BACK_TO_FRAMEWORK")
-    dialogData.message = Localize( "#WELCOME_BACK_TO_FRAMEWORK_DESCRIPTION" )
-
-    AddDialogButton( dialogData, Localize("#CLOSE_MESSAGE") )
-    AddDialogFooter( dialogData, "#A_BUTTON_SELECT" )
-    AddDialogFooter( dialogData, "#B_BUTTON_BACK" )
-
-    OpenDialog( dialogData )
-}
 void function FrameworkHasBeenDowngraded()
 {
     DialogData dialogData
@@ -252,8 +235,6 @@ void function loadPersistentData(table data)
             oldVersion += num.tointeger()*10^(nums.len() - index)
         }
         print("old version " + oldVersion + " new version " + version)
-        if(oldVersion < version)
-            notify = 2 //framework has been updated
         if(oldVersion > version)
             notify = 3 //framework has been downgraded, probably by a mod manager
     }
@@ -401,27 +382,60 @@ void function DeleteFrameworkTitanLoadout(string fileName, bool callback = false
 
     
 }
+// Save the normalized slot, not stale overrides or a blanket reset of its children.
+bool function UpdateFrameworkPilotWeaponOverrides( int index, string property )
+{
+	string weaponProperty = GetParentLoadoutProperty( "pilot", property )
+	if( property == "primary" || property == "secondary" || property == "weapon3" )
+		weaponProperty = property
+	if( weaponProperty == "" )
+		return false
+
+	PilotLoadoutDef loadout = shGlobal.cachedPilotLoadouts[index]
+	table<string, string> overrides = clientframeworkPersistentPilotLoadouts.loadouts[index].loadout
+	string weapon = GetPilotLoadoutValue( loadout, weaponProperty )
+	bool moddedWeapon = IsItemModded( weapon )
+	bool changed = false
+	if( moddedWeapon )
+	{
+		if( !(weaponProperty in overrides) || overrides[weaponProperty] != weapon )
+		{
+			overrides[weaponProperty] <- weapon
+			changed = true
+		}
+	}
+	else if( weaponProperty in overrides )
+	{
+		delete overrides[weaponProperty]
+		changed = true
+	}
+
+	foreach( string childProperty in GetChildLoadoutProperties( "pilot", weaponProperty ) )
+	{
+		string child = GetPilotLoadoutValue( loadout, childProperty )
+		if( moddedWeapon || IsItemModded( child ) )
+		{
+			if( !(childProperty in overrides) || overrides[childProperty] != child )
+			{
+				overrides[childProperty] <- child
+				changed = true
+			}
+		}
+		else if( childProperty in overrides )
+		{
+			delete overrides[childProperty]
+			changed = true
+		}
+	}
+	return changed
+}
+
 void function setFrameworkPilotOverride(int index, string property, string value, bool callback = false)
 {
-    //TODO: Validation
-    array<string> modTypes = ["Mod1", "Mod2", "Mod3", "SkinIndex", "CamoIndex"]
-    if(index > NUM_PERSISTENT_PILOT_LOADOUTS)
+    if(index < 0 || index >= NUM_PERSISTENT_PILOT_LOADOUTS)
         return
     clientframeworkPersistentPilotLoadouts.loadouts[index].loadout[property] <- value
-    switch(property)
-    {
-        case "primary":
-        case "secondary":
-        case "weapon3":
-            foreach(string modType in modTypes)
-            {
-                clientframeworkPersistentPilotLoadouts.loadouts[index].loadout[property + modType] <- "none"
-            }
-        case "primary":
-            {
-                clientframeworkPersistentPilotLoadouts.loadouts[index].loadout["primaryAttachment"] <- "none"
-            }
-    }
+    UpdateFrameworkPilotWeaponOverrides( index, property )
     if(!callback)
     {
         #if UI
@@ -445,26 +459,14 @@ void function setFrameworkPilotOverride(int index, string property, string value
 }
 void function removeFrameworkPilotOverride(int index, string property, bool callback = false)
 {
-    if(index > NUM_PERSISTENT_PILOT_LOADOUTS || !(property in clientframeworkPersistentPilotLoadouts.loadouts[index].loadout))
+    if(index < 0 || index >= NUM_PERSISTENT_PILOT_LOADOUTS)
         return
-    array<string> modTypes = ["Mod1", "Mod2", "Mod3", "SkinIndex", "CamoIndex"]
-    delete clientframeworkPersistentPilotLoadouts.loadouts[index].loadout[property]
-    switch(property)
-    {
-        case "primary":
-        case "secondary":
-        case "weapon3":
-            foreach(string modType in modTypes)
-            {
-                if(property + modType in clientframeworkPersistentPilotLoadouts.loadouts[index].loadout)
-                    delete clientframeworkPersistentPilotLoadouts.loadouts[index].loadout[property + modType]
-            }
-        case "primary":
-            {
-                if("primaryAttachment" in clientframeworkPersistentPilotLoadouts.loadouts[index].loadout)
-                    delete clientframeworkPersistentPilotLoadouts.loadouts[index].loadout["primaryAttachment"]
-            }
-    }
+    bool changed = property in clientframeworkPersistentPilotLoadouts.loadouts[index].loadout
+    if(changed)
+        delete clientframeworkPersistentPilotLoadouts.loadouts[index].loadout[property]
+    bool childrenChanged = UpdateFrameworkPilotWeaponOverrides( index, property )
+    if(!changed && !childrenChanged)
+        return
     if(!callback)
     {
         #if UI
@@ -482,6 +484,9 @@ void function removeFrameworkPilotOverride(int index, string property, bool call
         }
         NSSaveJSONFile("P_LOADOUT_" + index + ".json", saveTable)
     }
+    #if CLIENT
+    DescribeNewPilotLoadoutToServer(clientframeworkPersistentPilotLoadouts.loadouts[index], index)
+    #endif
 }
 void function setFrameworkTitanLoadoutValue( string fileName, string property, string value, bool callback = false)
 {
@@ -629,7 +634,6 @@ void function LoadPersistentPilotLoadout(table Table)
         print("No fileName in loadout") //To account for double-loading bug
         return
     }
-    array<string> modTypes = ["Mod1", "Mod2", "Mod3", "SkinIndex", "CamoIndex"]//I love creating a new identical array every time for no reason
     int index = GetModdedLoadoutNameIndex(expect string(Table["fileName"]))
     if(index >= NUM_PERSISTENT_PILOT_LOADOUTS)
     {
@@ -639,56 +643,28 @@ void function LoadPersistentPilotLoadout(table Table)
     frameworkPilotLoadoutOverrides loadout = clientframeworkPersistentPilotLoadouts.loadouts[index]
     loadout.fileName = expect string(Table["fileName"])
     table loadoutTable = expect table(Table["loadout"])
-    foreach(key, value in loadoutTable )
+    loadout.loadout.clear()
+    // Read the independent values first; child validity cannot depend on JSON key order.
+    foreach(key, value in loadoutTable)
     {
-        if(!IsItemModded(expect string(value)))
-        {
-            printt("LoadPersistentPilotLoadout", "Invalid value", expect string(key) + " " + expect string(value))
+        string property = expect string(key)
+        string item = expect string(value)
+        if(IsValidPilotLoadoutProperty(property) && IsItemModded(item))
+            loadout.loadout[property] <- item
+    }
+    foreach(string weaponProperty in [ "primary", "secondary", "weapon3" ])
+    {
+        if(!(weaponProperty in loadout.loadout))
             continue
-        }
-        loadout.loadout[expect string(key)] <- expect string(value)
-        switch(expect string(key))
+        foreach(string childProperty in GetChildLoadoutProperties("pilot", weaponProperty))
         {
-            case "primary":
-            case "secondary":
-            case "weapon3":
-                if( !ItemDefined( expect string(value) ) )
-                    continue
-                foreach(string modType in modTypes)
-                {
-                    if( !( expect string(key) + modType in loadoutTable ) )
-                    {
-                        loadout.loadout[(expect string(key) + modType)] <- "none"
-                        continue
-                    }
-                    
-                    if( !ItemDefined( expect string(loadoutTable[(expect string(key) + modType)] ) ) )
-                    {
-                        loadout.loadout[(expect string(key) + modType)] <- "none"
-                        continue
-                    }
-                    
-                    if( !HasSubitem( expect string(value), expect string(loadoutTable[(expect string(key) + modType)]) ) )
-                    {
-                        loadout.loadout[(expect string(key) + modType)] <- "none"
-                        continue
-                    }
-
-                    if( shouldPrintDevStuff() )
-                        print("Setting " + expect string(key) + modType + " to " + expect string(loadoutTable[(expect string(key) + modType)]))
-                    loadout.loadout[(expect string(key) + modType)] <- expect string(loadoutTable[(expect string(key) + modType)])
-
-                }
-            case "primary":
-                if("primaryAttachment" in loadout.loadout && "primaryAttachment" in loadoutTable && ItemDefined(expect string(loadoutTable["primaryAttachment"])) && HasSubitem(expect string(value), expect string(loadoutTable["primaryAttachment"])))
-                {
-
-                    loadout.loadout["primaryAttachment"] <- expect string(loadoutTable["primaryAttachment"])
-                }
-                else
-                {
-                    loadout.loadout["primaryAttachment"] <- "none"
-                }
+            bool cosmetic = childProperty == weaponProperty + "SkinIndex" || childProperty == weaponProperty + "CamoIndex"
+            string value = cosmetic ? "0" : ""
+            if(childProperty in loadoutTable)
+                value = expect string(loadoutTable[childProperty])
+            if(cosmetic && (value == "" || value == "none" || value == "null"))
+                value = "0"
+            loadout.loadout[childProperty] <- value
         }
     }
     foreach(string property, string override in loadout.loadout)
@@ -919,21 +895,14 @@ void function ClientSideLoadoutSetup()
     #endif
     foreach( int index, frameworkPilotLoadoutOverrides loadout in clientframeworkPersistentPilotLoadouts.loadouts)
     {
-        //TODO: Validate clientside loadouts for missing mods
-        foreach( string key, string value in loadout.loadout)
-        {
-            print("Overriding loadout value " + key + " with value " + value)
-
-            //ResolveInvalidLoadoutChildValues( player, "pilot", index, key, value )
-            SetPilotLoadoutValue( shGlobal.cachedPilotLoadouts[ index ], key, value )
-        }
+        ApplyPilotLoadoutOverrides( player, index, shGlobal.cachedPilotLoadouts[index] )
+        UpdateDerivedPilotLoadoutData( shGlobal.cachedPilotLoadouts[index] )
         #if CLIENT
         if(index == selectedIndex)
         {
             UpdatePilotModel( GetLocalClientPlayer(), selectedIndex )
         }
         #endif
-        //UpdateDerivedPilotLoadoutData( shGlobal.cachedPilotLoadouts[ index ] )
         #if CLIENT
         DescribeNewPilotLoadoutToServer(loadout, index)//TODO: may hit clientcommand limit
         #endif
@@ -947,16 +916,23 @@ void function ApplyPilotLoadoutOverrides(entity player, int index, PilotLoadoutD
 {
     if(index < NUM_PERSISTENT_PILOT_LOADOUTS)
     {
+        ValidatePilotWeaponCosmeticOverrides( clientframeworkPersistentPilotLoadouts.loadouts[index], "primary" )
+        ValidatePilotWeaponCosmeticOverrides( clientframeworkPersistentPilotLoadouts.loadouts[index], "secondary" )
+        ValidatePilotWeaponCosmeticOverrides( clientframeworkPersistentPilotLoadouts.loadouts[index], "weapon3" )
         foreach( string key, string value in clientframeworkPersistentPilotLoadouts.loadouts[index].loadout)
         {
-            //print("Overriding loadout value " + key + " with value " + value)
-            //ResolveInvalidLoadoutChildValues( player, "pilot", index, key, value )
+            // Merge the whole override before checking any parent/child associations.
             if(value == "none")
             {
                 value = ""
             }
             SetPilotLoadoutValue( loadout, key, value )
         }
+        NormalizePilotWeaponLoadout( loadout, "primary" )
+        NormalizePilotWeaponLoadout( loadout, "secondary" )
+        NormalizePilotWeaponLoadout( loadout, "weapon3" )
+        foreach( string key, string value in clientframeworkPersistentPilotLoadouts.loadouts[index].loadout )
+            clientframeworkPersistentPilotLoadouts.loadouts[index].loadout[key] = GetPilotLoadoutValue( loadout, key )
     }
 }
 
@@ -1045,6 +1021,24 @@ void function DescribeNewPilotLoadoutToServer(frameworkPilotLoadoutOverrides loa
     string resultstring = "pilot " + index + " "
     foreach(string key, string value in loadoutOverrides.loadout)
     {
+        if(value == "")
+        {
+            switch(key)
+            {
+                case "primaryAttachment":
+                case "primaryMod1":
+                case "primaryMod2":
+                case "primaryMod3":
+                case "secondaryMod1":
+                case "secondaryMod2":
+                case "secondaryMod3":
+                case "weapon3Mod1":
+                case "weapon3Mod2":
+                case "weapon3Mod3":
+                    value = "none"
+                    break
+            }
+        }
         resultstring += key + " " + value + " "
     }
     GetLocalClientPlayer().ClientCommand("FrameworkNewPilotLoadout " + resultstring)
